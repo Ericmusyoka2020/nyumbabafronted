@@ -96,8 +96,10 @@
         </div>
       </div>
       <div>
-        <h4 class="mb-2 text-sm font-semibold">Contact unlock amount by listing type (KES)</h4>
-        <div id="contactUnlockPrices" class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"></div>
+        <label class="block max-w-sm space-y-1 text-xs font-semibold text-slate-600">Default contact and location unlock price (KES)
+          <input id="cContactUnlockPrice" type="number" min="1" max="1000000" step="1" class="w-full rounded border px-3 py-2 text-sm" required />
+        </label>
+        <p class="mt-1 text-xs text-slate-500">Each listing can override this default from its admin edit form.</p>
       </div>
       <button type="submit" class="bg-emerald-600 text-white px-4 py-2 rounded text-sm font-semibold">Save Pricing & Rules</button>
     </form>
@@ -382,18 +384,7 @@
       document.getElementById('cAddPhotoPrice').value = config.add_photo_price || 30;
       document.getElementById('cFreePosts').value = config.free_posts_allowed || 5;
       document.getElementById('cFreeDays').value = config.free_post_duration_days || 14;
-      let contactUnlockPrices = {};
-      try {
-        contactUnlockPrices = JSON.parse(config.contact_unlock_prices || '{}');
-      } catch {
-        throw new Error('Configured contact unlock pricing is invalid. Correct it in the database before saving.');
-      }
-      document.getElementById('contactUnlockPrices').innerHTML = ADMIN_PROPERTY_TYPES.map((type) => `
-        <label class="space-y-1 text-xs font-semibold text-slate-600">${type} (KES)
-          <input data-contact-unlock-price="${escapeHtml(type)}" type="number" min="1" max="1000000" step="1"
-            value="${Number(contactUnlockPrices[type] ?? 10)}" class="w-full rounded border px-3 py-2 text-sm" required />
-        </label>
-      `).join('');
+      document.getElementById('cContactUnlockPrice').value = config.default_contact_unlock_price || 20;
 
       document.getElementById('adminUsersList').innerHTML = (users || []).map((u) => `
         <div class="border rounded-lg p-2.5 flex justify-between items-center text-xs gap-2">
@@ -489,7 +480,6 @@
       document.getElementById('adminPropsList').innerHTML = matches.map((p) => {
         const photos = JSON.parse(p.images_json || '[]');
         let propertyTypes = [];
-        let amenities = [];
         let typePricing = {};
         try {
           propertyTypes = JSON.parse(p.property_types_json || '[]');
@@ -501,42 +491,39 @@
         } catch {
           typePricing = {};
         }
-        try {
-          amenities = JSON.parse(p.amenities_json || '[]');
-        } catch {
-          amenities = [];
-        }
         if (!Array.isArray(propertyTypes) || !propertyTypes.length) propertyTypes = [p.property_type];
-        if (!Array.isArray(amenities)) amenities = [];
         if (!typePricing || typeof typePricing !== 'object' || Array.isArray(typePricing)) typePricing = {};
+        const editorTypes = [...new Set([...ADMIN_PROPERTY_TYPES, ...propertyTypes])];
         const expired = new Date(p.expires_at).getTime() <= Date.now();
         const contactsLocked = expired || Boolean(p.contact_hidden);
         const priorityRemaining = p.priority_expires_at && new Date(p.priority_expires_at).getTime() > Date.now()
           ? Math.ceil((new Date(p.priority_expires_at).getTime() - Date.now()) / 86400000)
           : 0;
-        const pricingRows = ADMIN_PROPERTY_TYPES.map((type) => {
+        const pricingRows = editorTypes.map((type) => {
           const rate = typePricing[type] || {};
           const period = rate.rent_period || p.rent_period || 'MONTH';
           const days = Number(rate.rent_period_days || 1);
+          const visiblePeriod = period === 'DAY' && days === 7 ? 'WEEK' : period;
           const price = Number(rate.price ?? p.min_rent ?? p.monthly_rent ?? 0);
           const availability = rate.availability_status || p.availability_status || 'AVAILABLE';
           const selected = propertyTypes.includes(type);
-          return `<div data-admin-rent-row="${type}" class="grid grid-cols-2 gap-2 rounded border bg-white p-2 ${selected ? '' : 'hidden'}">
-            <strong class="col-span-2 text-xs">${type}</strong>
-            <input data-admin-rent-price="${type}" type="number" min="1" step="1" value="${price || ''}" placeholder="Price (KES)" aria-label="${type} price" class="min-w-0 rounded border px-2 py-1.5" ${selected ? 'required' : ''} />
-            <select data-admin-rent-period="${type}" onchange="toggleAdminRentDays(this)" aria-label="${type} charging period" class="min-w-0 rounded border px-2 py-1.5">
+          return `<div data-admin-rent-row="${escapeHtml(type)}" class="grid grid-cols-2 gap-2 rounded border bg-white p-2 ${selected ? '' : 'hidden'}">
+            <strong class="col-span-2 text-xs">${escapeHtml(type)}</strong>
+            <input data-admin-rent-price="${escapeHtml(type)}" type="number" min="1" step="1" value="${price || ''}" placeholder="Price (KES)" aria-label="${escapeHtml(type)} price" class="min-w-0 rounded border px-2 py-1.5" ${selected ? 'required' : ''} />
+            <select data-admin-rent-period="${escapeHtml(type)}" onchange="toggleAdminRentDays(this)" aria-label="${escapeHtml(type)} charging period" class="min-w-0 rounded border px-2 py-1.5">
               <option value="NIGHT" ${period === 'NIGHT' ? 'selected' : ''}>Per night</option>
-              <option value="DAY" ${period === 'DAY' ? 'selected' : ''}>Per day(s)</option>
+              <option value="DAY" ${visiblePeriod === 'DAY' ? 'selected' : ''}>Per day(s)</option>
+              <option value="WEEK" ${visiblePeriod === 'WEEK' ? 'selected' : ''}>Per week</option>
               <option value="MONTH" ${period === 'MONTH' ? 'selected' : ''}>Per month</option>
               <option value="YEAR" ${period === 'YEAR' ? 'selected' : ''}>Per year</option>
             </select>
-            <select data-admin-rent-availability="${type}" aria-label="${type} availability" class="col-span-2 min-w-0 rounded border px-2 py-1.5">
+            <select data-admin-rent-availability="${escapeHtml(type)}" aria-label="${escapeHtml(type)} availability" class="col-span-2 min-w-0 rounded border px-2 py-1.5">
               <option value="AVAILABLE" ${availability === 'AVAILABLE' ? 'selected' : ''}>Available</option>
               <option value="OCCUPIED" ${availability === 'OCCUPIED' ? 'selected' : ''}>Occupied</option>
             </select>
             <label data-admin-rent-days-row class="col-span-2 flex items-center gap-2 text-xs ${selected && period === 'DAY' ? '' : 'hidden'}">
               Price covers every
-              <input data-admin-rent-days="${type}" type="number" min="1" max="365" value="${days}" class="w-20 rounded border px-2 py-1" />
+              <input data-admin-rent-days="${escapeHtml(type)}" type="number" min="1" max="365" value="${days}" class="w-20 rounded border px-2 py-1" />
               day(s)
             </label>
           </div>`;
@@ -547,7 +534,7 @@
           const days = Number(rate.rent_period_days || 1);
           const availability = (rate.availability_status || p.availability_status) === 'OCCUPIED' ? 'Occupied' : 'Available';
           const periodLabel = period === 'DAY'
-            ? (days > 1 ? `every ${days} days` : 'per day')
+            ? (days === 7 ? 'per week' : days > 1 ? `every ${days} days` : 'per day')
             : `per ${({ NIGHT: 'night', MONTH: 'month', YEAR: 'year' }[period] || 'month')}`;
           return `${type}: KES ${Number(rate.price ?? p.min_rent ?? p.monthly_rent ?? 0).toLocaleString()} ${periodLabel} (${availability})`;
         }).join(' · ');
@@ -566,20 +553,13 @@
             <p><strong>Exact coordinates:</strong> Latitude ${p.pin_lat ?? 'Not set'} · Longitude ${p.pin_lng ?? 'Not set'}</p>
             <p><strong>Description:</strong> ${p.description || 'No description'}</p>
             <div class="flex flex-wrap gap-2">${photos.map((src) => `<img src="${src}" alt="Listing photo" class="h-24 w-32 rounded object-cover" />`).join('')}</div>
-            <details class="rounded border bg-slate-50 p-2 text-xs">
-              <summary class="cursor-pointer font-semibold">View saved amenities and photo JSON</summary>
-              <p class="mt-2 font-semibold">Amenities JSON</p>
-              <pre class="max-h-40 overflow-auto whitespace-pre-wrap break-all">${escapeHtml(JSON.stringify(amenities, null, 2))}</pre>
-              <p class="mt-2 font-semibold">Photos JSON (maximum 4)</p>
-              <pre class="max-h-52 overflow-auto whitespace-pre-wrap break-all">${escapeHtml(JSON.stringify(photos, null, 2))}</pre>
-            </details>
             <form id="admin-edit-form-${p.id}" onsubmit="saveAdminProperty(event, '${p.id}')" class="mt-4 grid grid-cols-1 gap-2 rounded-lg border bg-slate-50 p-3 md:grid-cols-3">
               <h3 class="font-bold md:col-span-3">Edit listing details</h3>
               <input data-field="title" value="${escapeHtml(p.title)}" placeholder="Building / listing name" class="rounded border px-2 py-1.5" required />
               <input data-field="owner_name" value="${escapeHtml(p.owner_name)}" placeholder="Owner name" class="rounded border px-2 py-1.5" />
               <fieldset class="rounded border bg-white p-2 md:col-span-3">
                 <legend class="px-1 font-semibold">Property types</legend>
-                <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">${ADMIN_PROPERTY_TYPES.map((type) => `<label class="flex items-center gap-1"><input type="checkbox" name="adminPropertyType-${p.id}" value="${type}" onchange="toggleAdminPricingRows('${p.id}')" ${propertyTypes.includes(type) ? 'checked' : ''} /> ${type}</label>`).join('')}</div>
+                <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">${editorTypes.map((type) => `<label class="flex items-center gap-1"><input type="checkbox" name="adminPropertyType-${p.id}" value="${escapeHtml(type)}" onchange="toggleAdminPricingRows('${p.id}')" ${propertyTypes.includes(type) ? 'checked' : ''} /> ${escapeHtml(type)}</label>`).join('')}</div>
               </fieldset>
               <fieldset class="space-y-2 rounded border bg-slate-50 p-2 md:col-span-3">
                 <legend class="px-1 font-semibold">Price and charging period for each selected type</legend>
@@ -597,17 +577,16 @@
                 <input data-field="contact_hidden" type="checkbox" ${p.contact_hidden ? 'checked' : ''} />
                 Hide Call and WhatsApp contacts for this listing
               </label>
+              <label class="space-y-1 text-xs font-semibold">Listing-specific contact unlock price (KES)
+                <input data-field="contact_unlock_price" type="number" min="1" max="1000000" step="1" value="${p.contact_unlock_price ?? ''}" placeholder="Use default price" class="w-full rounded border px-2 py-1.5 font-normal" />
+                <span class="block font-normal text-slate-500">Leave blank to use the system default.</span>
+              </label>
               <input data-field="deposit" type="number" min="0" value="${Number(p.deposit || 0)}" placeholder="Deposit (KES)" class="rounded border px-2 py-1.5" />
               <input data-field="bedrooms" type="number" min="0" value="${Number(p.bedrooms || 0)}" placeholder="Bedrooms" class="rounded border px-2 py-1.5" />
               <input data-field="bathrooms" type="number" min="0" value="${Number(p.bathrooms || 0)}" placeholder="Bathrooms" class="rounded border px-2 py-1.5" />
               <select data-field="furnished_status" class="rounded border px-2 py-1.5">
                 <option value="UNFURNISHED" ${(p.furnished_status || 'UNFURNISHED') === 'UNFURNISHED' ? 'selected' : ''}>Unfurnished</option>
                 <option value="FURNISHED" ${p.furnished_status === 'FURNISHED' ? 'selected' : ''}>Furnished</option>
-              </select>
-              <select data-field="approval_status" class="rounded border px-2 py-1.5">
-                <option value="PENDING_APPROVAL" ${p.approval_status === 'PENDING_APPROVAL' ? 'selected' : ''}>Pending approval</option>
-                <option value="APPROVED" ${p.approval_status === 'APPROVED' ? 'selected' : ''}>Approved</option>
-                <option value="REJECTED" ${p.approval_status === 'REJECTED' ? 'selected' : ''}>Rejected</option>
               </select>
               <select data-field="availability_status" class="rounded border px-2 py-1.5">
                 <option value="AVAILABLE" ${p.availability_status === 'AVAILABLE' ? 'selected' : ''}>Available</option>
@@ -617,17 +596,14 @@
               </select>
               <input data-field="target_tenants_desc" value="${escapeHtml(p.target_tenants_desc)}" placeholder="Suitable for" class="rounded border px-2 py-1.5 md:col-span-3" />
               <textarea data-field="description" rows="2" placeholder="Description" class="rounded border px-2 py-1.5 md:col-span-3">${escapeHtml(p.description)}</textarea>
-              <label class="space-y-1 text-xs font-semibold">Amenities JSON
-                <textarea data-field="amenities" rows="2" class="w-full rounded border px-2 py-1.5 font-normal">${escapeHtml(JSON.stringify(amenities, null, 2))}</textarea>
-              </label>
-              <label class="space-y-1 text-xs font-semibold md:col-span-2">Photos JSON (up to 4 image URLs/data URLs)
-                <textarea data-field="images" rows="3" class="w-full rounded border px-2 py-1.5 font-normal">${escapeHtml(JSON.stringify(photos, null, 2))}</textarea>
-              </label>
               <button type="submit" class="rounded bg-emerald-700 px-3 py-2 font-semibold text-white md:col-span-3">Save listing edits</button>
             </form>
             <div class="flex flex-wrap gap-2">
-              <button type="button" onclick="actProp('${p.id}', 'approve', this)" class="rounded bg-emerald-600 px-3 py-2 text-sm font-semibold text-white">Approve</button>
-              <button type="button" onclick="actProp('${p.id}', 'reject', this)" class="rounded bg-amber-600 px-3 py-2 text-sm font-semibold text-white">Reject</button>
+              ${p.rejection_reason ? `<p class="w-full rounded border border-red-200 bg-red-50 p-2 text-sm text-red-800"><strong>Rejection reason:</strong> ${escapeHtml(p.rejection_reason)}</p>` : ''}
+              ${p.approval_status === 'PENDING_APPROVAL' ? `
+                <button type="button" onclick="actProp('${p.id}', 'approve', this)" class="rounded bg-emerald-600 px-3 py-2 text-sm font-semibold text-white">Approve</button>
+                <button type="button" onclick="actProp('${p.id}', 'reject', this)" class="rounded bg-amber-600 px-3 py-2 text-sm font-semibold text-white">Reject</button>
+              ` : ''}
               <button type="button" onclick="actProp('${p.id}', 'pause', this)" class="rounded border px-3 py-2 text-sm font-semibold">Pause</button>
               ${p.availability_status === 'PAUSED' ? `<button type="button" onclick="actProp('${p.id}', 'restore', this)" class="rounded bg-blue-700 px-3 py-2 text-sm font-semibold text-white">Restore paused listing</button>` : ''}
               <button type="button" onclick="extendProp('${p.id}', this)" class="rounded border px-3 py-2 text-sm font-semibold">Extend free contact period</button>
@@ -781,26 +757,23 @@
       const form = event.currentTarget;
       await runWithButtonFeedback(event.submitter, async () => {
         const field = (name) => form.querySelector(`[data-field="${name}"]`).value;
-        const parseJson = (name, label) => {
-          try {
-            return JSON.parse(field(name));
-          } catch {
-            throw new Error(`${label} must contain valid JSON.`);
-          }
-        };
         const propertyTypes = Array.from(form.querySelectorAll(`input[name="adminPropertyType-${id}"]:checked`))
           .map((input) => input.value);
         if (!propertyTypes.length) throw new Error('Select at least one property type.');
         const rentPricing = Object.fromEntries(propertyTypes.map((type) => {
-          const row = form.querySelector(`[data-admin-rent-row="${type}"]`);
-          const period = row.querySelector(`[data-admin-rent-period="${type}"]`).value;
+          const row = Array.from(form.querySelectorAll('[data-admin-rent-row]'))
+            .find((candidate) => candidate.dataset.adminRentRow === type);
+          if (!row) throw new Error(`Could not find pricing details for ${type}.`);
+          const period = row.querySelector('[data-admin-rent-period]').value;
           return [type, {
-            price: Number(row.querySelector(`[data-admin-rent-price="${type}"]`).value),
-            rent_period: period,
-            rent_period_days: period === 'DAY'
-              ? Number(row.querySelector(`[data-admin-rent-days="${type}"]`).value || 1)
-              : 1,
-            availability_status: row.querySelector(`[data-admin-rent-availability="${type}"]`).value,
+            price: Number(row.querySelector('[data-admin-rent-price]').value),
+            rent_period: period === 'WEEK' ? 'DAY' : period,
+            rent_period_days: period === 'WEEK'
+              ? 7
+              : period === 'DAY'
+                ? Number(row.querySelector('[data-admin-rent-days]').value || 1)
+                : 1,
+            availability_status: row.querySelector('[data-admin-rent-availability]').value,
           }];
         }));
         const data = await adminRequest(`${API_URL}/api/admin/properties/${id}`, {
@@ -820,16 +793,14 @@
             contact_phone: field('contact_phone'),
             contact_whatsapp: field('contact_whatsapp'),
             contact_hidden: form.querySelector('[data-field="contact_hidden"]').checked,
+            contact_unlock_price: field('contact_unlock_price'),
             deposit: Number(field('deposit')),
             bedrooms: Number(field('bedrooms')),
             bathrooms: Number(field('bathrooms')),
             furnished_status: field('furnished_status'),
-            approval_status: field('approval_status'),
             availability_status: field('availability_status'),
             target_tenants_desc: field('target_tenants_desc'),
             description: field('description'),
-            amenities: parseJson('amenities', 'Amenities'),
-            images: parseJson('images', 'Photos'),
           }),
         });
         adminBanner(data.message);
@@ -850,8 +821,21 @@
     };
 
     window.actProp = async (id, action, btn) => {
+      const payload = {};
+      if (action === 'reject') {
+        const reason = window.prompt('State the reason for rejecting this listing:')?.trim();
+        if (!reason) return adminBanner('A rejection reason is required.');
+        if (reason.length > 2000) return adminBanner('Keep the rejection reason to 2000 characters or fewer.');
+        payload.reason = reason;
+      }
       await runWithButtonFeedback(btn, async () => {
-        const data = await adminRequest(`${API_URL}/api/admin/properties/${id}/${action}`, { method: 'PATCH' });
+        const data = await adminRequest(`${API_URL}/api/admin/properties/${id}/${action}`, {
+          method: 'PATCH',
+          ...(Object.keys(payload).length ? {
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          } : {}),
+        });
         adminBanner(data.message);
         await loadOverview();
       }, 'Updating...', 'Done');
@@ -875,10 +859,7 @@
             free_posts_allowed: Number(document.getElementById('cFreePosts').value),
             add_photo_price: Number(document.getElementById('cAddPhotoPrice').value),
             free_post_duration_days: Number(document.getElementById('cFreeDays').value),
-            contact_unlock_prices: Object.fromEntries(ADMIN_PROPERTY_TYPES.map((type) => [
-              type,
-              Number(document.querySelector(`[data-contact-unlock-price="${type}"]`).value),
-            ])),
+            default_contact_unlock_price: Number(document.getElementById('cContactUnlockPrice').value),
           }),
         });
         adminBanner(data.message);
