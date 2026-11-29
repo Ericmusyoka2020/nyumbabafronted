@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -435,7 +434,7 @@
         <button type="button" onclick="closePaymentModal()" class="px-2 text-xl font-bold" aria-label="Close">×</button>
       </div>
       <p id="paymentModalDescription" class="text-sm text-slate-600"></p>
-      <p id="payStatus" role="status" class="min-h-6 text-sm font-semibold text-emerald-800"></p>
+      <p id="payStatus" role="status" class="min-h-6 whitespace-pre-line text-sm font-semibold text-emerald-800"></p>
       <label id="paymentAmountWrap" class="hidden block space-y-1 text-sm font-semibold" for="paymentAmountInput">
         Amount to donate (KES)
         <input id="paymentAmountInput" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="Enter amount" class="w-full rounded-lg border px-3 py-2 text-base" />
@@ -539,6 +538,7 @@
     let newPostImages = [];
     let pollInterval = null;
     let pendingPaymentId = null;
+    let pendingPaymentTransactionId = '';
     let pendingPaymentIntent = null;
     let paymentWaiting = false;
     let paymentIntent = null;
@@ -1942,6 +1942,7 @@
       document.getElementById('paymentPhoneInput').value = document.getElementById('payPhone').value.trim() || user?.call_phone || user?.phone || '';
       document.getElementById('payStatus').textContent = '';
       pendingPaymentId = null;
+      pendingPaymentTransactionId = '';
       document.getElementById('paymentConfirmBtn').disabled = false;
       document.getElementById('paymentCancelBtn').disabled = false;
       document.getElementById('paymentConfirmBtn').textContent = 'Send payment prompt';
@@ -1990,6 +1991,16 @@
       await loadHouses();
     }
 
+    function paymentStatusMessage(message, paymentData = {}) {
+      const transactionId = paymentData.transaction_id || pendingPaymentTransactionId;
+      const receipt = paymentData.mpesa_token;
+      return [
+        message,
+        transactionId ? `Transaction ID: ${transactionId}` : '',
+        receipt ? `M-Pesa token/receipt: ${receipt}` : '',
+      ].filter(Boolean).join('\n');
+    }
+
     window.confirmPayment = async (event) => {
       event.preventDefault();
       if (!paymentIntent) return banner('Choose an item to pay for first.');
@@ -2034,8 +2045,12 @@
         paymentIntent = null;
         pendingPaymentIntent = intent;
         pendingPaymentId = data.data.payment_id;
+        pendingPaymentTransactionId = data.data.transaction_id || data.data.external_reference || data.data.payment_id;
         paymentWaiting = true;
-        status.textContent = 'Payment prompt sent. Check your phone and enter your M-Pesa PIN. This window will stay open until the payment status is confirmed.';
+        status.textContent = paymentStatusMessage(
+          'M-Pesa prompt sent. Check your phone and enter your PIN. Waiting for PayHero confirmation.',
+          data.data,
+        );
 
         let tries = 0;
         if (pollInterval) clearInterval(pollInterval);
@@ -2055,7 +2070,7 @@
               paymentWaiting = false;
               pendingPaymentId = null;
               pendingPaymentIntent = null;
-              status.textContent = 'Payment successful. Your changes are saved.';
+              status.textContent = paymentStatusMessage('Payment successful. Your changes are saved.', verifyData.data);
               document.getElementById('paymentCancelBtn').disabled = false;
               document.getElementById('paymentConfirmBtn').disabled = false;
               document.getElementById('paymentConfirmBtn').type = 'button';
@@ -2063,13 +2078,14 @@
               document.getElementById('paymentConfirmBtn').onclick = closePaymentModal;
               try {
                 await completeVerifiedPayment(intent, data.data.payment_id);
-                status.textContent = intent.purpose === 'SUPPORT_LODORA'
+                const successMessage = intent.purpose === 'SUPPORT_LODORA'
                   ? 'Payment successful. Thank you for supporting Lodora!'
                   : intent.purpose === 'COFFEE'
                     ? 'Payment successful. Thank you for buying Lodora a cup of coffee!'
                     : intent.purpose === 'CONTACT_UNLOCK'
                   ? 'Payment successful. The contact and exact location are now unlocked.'
                   : 'Payment successful. Your changes are saved.';
+                status.textContent = paymentStatusMessage(successMessage, verifyData.data);
               } catch (error) {
                 status.textContent = error.message || 'Payment succeeded, but the update could not be loaded.';
               }
@@ -2080,7 +2096,10 @@
               pendingPaymentId = null;
               pendingPaymentIntent = null;
               const supportFailure = ' If M-Pesa deducted money or the issue continues, contact Lodora support on 0756225185.';
-              status.textContent = `${verifyData.message || 'Payment failed or was cancelled. No changes were saved.'}${supportFailure}`;
+              status.textContent = paymentStatusMessage(
+                `${verifyData.message || 'Payment failed or was cancelled. No changes were saved.'}${supportFailure}`,
+                verifyData.data,
+              );
               document.getElementById('paymentCancelBtn').disabled = false;
               document.getElementById('paymentConfirmBtn').disabled = false;
               document.getElementById('paymentConfirmBtn').type = 'button';
@@ -2090,7 +2109,9 @@
               clearInterval(pollInterval);
               pollInterval = null;
               paymentWaiting = false;
-              status.textContent = 'Payment is still unconfirmed. No changes have been applied; check payment history before retrying.';
+              status.textContent = paymentStatusMessage(
+                'Payment is still unconfirmed. No changes have been applied; check payment history before retrying.',
+              );
               document.getElementById('paymentCancelBtn').disabled = false;
               document.getElementById('paymentConfirmBtn').disabled = false;
               document.getElementById('paymentConfirmBtn').type = 'button';
@@ -2108,7 +2129,9 @@
               document.getElementById('paymentConfirmBtn').type = 'button';
               document.getElementById('paymentConfirmBtn').textContent = 'Check status again';
               document.getElementById('paymentConfirmBtn').onclick = checkPaymentStatus;
-              status.textContent = 'Payment status could not be confirmed. No changes have been applied. Check payment history before retrying.';
+              status.textContent = paymentStatusMessage(
+                'Payment status could not be confirmed. No changes have been applied. Check payment history before retrying.',
+              );
             }
           }
         }, 3000);
@@ -2143,22 +2166,29 @@
           pendingPaymentIntent = null;
           try {
             await completeVerifiedPayment(intent);
-            status.textContent = intent?.purpose === 'SUPPORT_LODORA'
+            const successMessage = intent?.purpose === 'SUPPORT_LODORA'
               ? 'Payment successful. Thank you for supporting Lodora!'
               : intent?.purpose === 'COFFEE'
                 ? 'Payment successful. Thank you for buying Lodora a cup of coffee!'
                 : intent?.purpose === 'CONTACT_UNLOCK'
                   ? 'Payment successful. The contact is now unlocked.'
                   : 'Payment successful. Your changes are saved.';
+            status.textContent = paymentStatusMessage(successMessage, data.data);
           } catch (error) {
             status.textContent = error.message || 'Payment succeeded, but the update could not be loaded.';
           }
         } else if (['FAILED', 'CANCELLED'].includes(data.data?.status)) {
           pendingPaymentId = null;
           pendingPaymentIntent = null;
-          status.textContent = `${data.message || 'Payment failed or was cancelled.'} No changes were saved. Contact Lodora support on 0756225185 if M-Pesa deducted money.`;
+          status.textContent = paymentStatusMessage(
+            `${data.message || 'Payment failed or was cancelled.'} No changes were saved. Contact Lodora support on 0756225185 if M-Pesa deducted money.`,
+            data.data,
+          );
         } else {
-          status.textContent = 'Payment is still pending. No changes have been applied.';
+          status.textContent = paymentStatusMessage(
+            'Payment is still pending. No changes have been applied.',
+            data.data,
+          );
         }
         if (!pendingPaymentId) {
           button.type = 'button';
@@ -2168,7 +2198,7 @@
           button.textContent = 'Check status again';
         }
       } catch {
-        status.textContent = 'Could not check the payment status. Please retry.';
+        status.textContent = paymentStatusMessage('Could not check the payment status. Please retry.');
         button.textContent = 'Check status again';
       } finally {
         paymentWaiting = false;
