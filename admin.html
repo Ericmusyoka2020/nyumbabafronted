@@ -65,6 +65,9 @@
 
     <section class="bg-white p-5 rounded-xl border space-y-3">
       <h2 class="text-lg font-bold">Post Approval & Moderation Queue</h2>
+      <label class="block max-w-xl space-y-1 text-sm font-semibold">Search listings
+        <input id="adminPropertySearch" type="search" oninput="renderAdminProperties()" placeholder="Building, owner/agent, location, contact or WhatsApp number" class="w-full rounded border px-3 py-2 text-base font-normal" />
+      </label>
       <label class="block max-w-xs space-y-1 text-sm font-semibold">Filter listings
         <select id="adminPropertyFilter" onchange="renderAdminProperties()" class="w-full rounded border px-3 py-2 text-base">
           <option value="ALL">All listings</option>
@@ -470,12 +473,23 @@
 
     window.renderAdminProperties = () => {
       const filter = document.getElementById('adminPropertyFilter')?.value || 'ALL';
+      const search = (document.getElementById('adminPropertySearch')?.value || '').trim().toLocaleLowerCase();
       const matches = adminProperties.filter((p) => {
         const expired = new Date(p.expires_at).getTime() <= Date.now() || p.availability_status === 'EXPIRED';
-        if (filter === 'ALL') return true;
-        if (filter === 'CONTACTS_LOCKED') return expired || Boolean(p.contact_hidden);
-        if (filter === 'PAUSED') return p.availability_status === 'PAUSED';
-        return p.approval_status === filter;
+        const matchesFilter = filter === 'ALL'
+          || (filter === 'CONTACTS_LOCKED' && (expired || Boolean(p.contact_hidden)))
+          || (filter === 'PAUSED' && p.availability_status === 'PAUSED')
+          || (filter !== 'CONTACTS_LOCKED' && filter !== 'PAUSED' && p.approval_status === filter);
+        const searchableValues = [
+          p.title, p.property_type, p.property_types_json, p.owner_name,
+          p.town, p.county, p.estate, p.pin_label, p.contact_phone, p.contact_whatsapp,
+        ];
+        const searchableText = searchableValues.map((value) => String(value || '')).join(' ').toLocaleLowerCase();
+        const compactSearch = search.replace(/[\s()+-]/g, '');
+        const compactSearchableText = searchableText.replace(/[\s()+-]/g, '');
+        const matchesSearch = !search || searchableText.includes(search)
+          || compactSearchableText.includes(compactSearch);
+        return matchesFilter && matchesSearch;
       });
       document.getElementById('adminPropsList').innerHTML = matches.map((p) => {
         const photos = JSON.parse(p.images_json || '[]');
